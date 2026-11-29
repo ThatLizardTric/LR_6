@@ -115,7 +115,7 @@ def load(data: bytes) -> Cartridge:
     Проверить: длину, сигнатуру KVNT, SHA-256 (последние 32 байта файла).
     При любой проблеме — raise LoadError('понятное сообщение').
     """
-    # TODO 1.2  Порядок полей: сигнатура, версия, владелец, тип, куча,
+    # TODO 1.2  |COMPLETE| Порядок полей: сигнатура, версия, владелец, тип, куча,
     #           глобальные, точка входа, пул строк, код, контрольная сумма.
     if len(data) < 32: # Проверяем длину.
         raise LoadError("Файл слишком короткий")
@@ -180,6 +180,11 @@ OPCODES = {
 }
 
 OPERAND_SIZE = {'i': 4, 'b': 1, 'w': 2, 'a': 2}
+# i - целое со знаком
+# b - 1 байт, без знака
+# a - 2 байта, без знака (для прыжков)
+# ab - 2 операнда: адрес (2 байта) и байт (1 байт)
+# w - 2 байта, беззнаковое
 
 
 def decode(code: bytes, pc: int):
@@ -191,9 +196,23 @@ def decode(code: bytes, pc: int):
     decode(bytes([0x01, 0, 0, 0, 42]), 0)  ->  ('PUSH', [42], 5)
     decode(bytes([0x2B, 0, 8, 1]), 0)      ->  ('CALL', [8, 1], 4)
     """
+    # Для понимания дальше:
+    # code - массив байтов. наша программа
+    # pc - текущая позиция, равная 0.
     # TODO 2.1  Не забудьте: i32 — со знаком (int.from_bytes(..., 'big', signed=True)).
-    raise NotImplementedError('Глава 2: decode')
-
+    if code[pc] not in OPCODES: # Есть ли вообще такой код
+        return None
+    name, form = OPCODES[code[pc]] # Имя и формат операнда
+    # name - имя команды, а form - тип операнда(ов)
+    p = pc + 1 # Идём на 1 байт вперёд, к операндам
+    args = []
+    for t in form: # Обрабатываем любое кол-во операндов
+        size = OPERAND_SIZE[t]
+        sign = (t == 'i') # Проверка, знаковое ли
+        val = int.from_bytes(code[p:p+size],'big',signed=sign)
+        args.append(val)
+        p += size
+    return name,args,p
 
 def disassemble(cart: Cartridge) -> str:
     """Листинг всего кода в формате главы 2.
@@ -207,6 +226,29 @@ def disassemble(cart: Cartridge) -> str:
     Неизвестный байт печатается как  ??      0x40  и разбор идёт дальше со следующего байта.
     """
     # TODO 2.2  Сделайте два прохода: сначала соберите адреса меток, потом печатайте.
+    code = cart.code # получаем код
+    pc = 0
+    labels = set()
+    # Собираем  адреса-меток
+    labels.add(cart.entry) # Точка кода в метки
+    while pc < len(code):
+        res = decode(code, pc)
+        if res is None: # Неизвестный байт
+            pc += 1
+        else:
+            name, args, pcnext = res
+            temp, form = OPCODES[code[pc]]
+            for i, t in enumerate(form):
+                if t == 'a':
+                    labels.add(args[i])
+        pc = pcnext
+    lines = []
+    pc = 0
+    # Подготовка ко второму проходу
+    name_to_form = dict(OPCODES.values())
+    while pc < len
+
+
     raise NotImplementedError('Глава 2: disassemble')
 
 
