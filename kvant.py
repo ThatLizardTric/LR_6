@@ -26,6 +26,7 @@ import os
 import sys
 import time
 from dataclasses import dataclass, field
+import hashlib
 
 # Чтобы русские буквы нормально печатались в консоли Windows.
 try:
@@ -65,8 +66,10 @@ class Cartridge:
     consts: list = field(default_factory=list)   # пул строк
     code: bytes = b''           # секция кода
     version: tuple = (1, 0)
-
-
+# Нужно было для пункта 1.3
+#data = bytearray(open('DEMO.kv6', 'rb').read())
+#data[200] ^= 1                      # «перевернуть» младший бит одного байта
+#open('broken.kv6', 'wb').write(data)
 class Reader:
     """Читает байты по порядку, как курсор в тексте.
 
@@ -76,28 +79,34 @@ class Reader:
     """
 
     def __init__(self, data: bytes):
-        self.data = data
+        self.data = data        # Строка байтов
         self.pos = 0            # где сейчас курсор
 
     def take(self, n: int) -> bytes:
         """Вернуть следующие n байтов и сдвинуть курсор. Если байтов не хватает — LoadError."""
-        # TODO 1.1  Подсказка: срез  self.data[self.pos : self.pos + n]
-        raise NotImplementedError('Глава 1: Reader.take')
+        # TODO 1.1 take |COMPLETE| Подсказка: срез  self.data[self.pos : self.pos + n]
+        if self.pos + n > len(self.data): # Проверяем, хватает ли нам байтов для чтения
+            raise LoadError("Ошибка. n > оставшихся байтов")
+        sr_data = self.data[self.pos:self.pos+n] # Сохраняем нужный нам срез
+        self.pos += n # Сдвигаем текущий курсор
+        return sr_data
 
     def u8(self) -> int:
         """1 байт без знака (0…255)."""
-        # TODO 1.1
-        raise NotImplementedError('Глава 1: Reader.u8')
+        # TODO 1.1 u8 |COMPLETE|
+        return self.take(1)[0]
 
     def u16(self) -> int:
         """2 байта без знака, big-endian."""
-        # TODO 1.1  Подсказка: int.from_bytes(..., 'big')
-        raise NotImplementedError('Глава 1: Reader.u16')
+        # TODO 1.1 u16 |COMPLETE| Подсказка: int.from_bytes(..., 'big')
+        return int.from_bytes(self.take(2), 'big') # .from_bytes - преобразует последовательность байтов
+        # в целое число. byteorder - порядок байтов. big - старший первый, little - младший первый.
+        # signed (T/F) - учитывается знак или нет (Изначально F)
 
     def u32(self) -> int:
         """4 байта без знака, big-endian."""
-        # TODO 1.1
-        raise NotImplementedError('Глава 1: Reader.u32')
+        # TODO 1.1 u32 |COMPLETE|
+        return int.from_bytes(self.take(4),'big')
 
 
 def load(data: bytes) -> Cartridge:
@@ -108,8 +117,43 @@ def load(data: bytes) -> Cartridge:
     """
     # TODO 1.2  Порядок полей: сигнатура, версия, владелец, тип, куча,
     #           глобальные, точка входа, пул строк, код, контрольная сумма.
-    raise NotImplementedError('Глава 1: load')
-
+    if len(data) < 32: # Проверяем длину.
+        raise LoadError("Файл слишком короткий")
+    body = data[:-32] # Читаем только ту часть кода, которая является заголовком и частью кода.
+    digest = data[-32:]
+    # Последние 32 байта файла - это sha-256 от всех предыдущих байтов.
+    # Хэш-функция устроена так, что изменение хотя бы одного бита во входных данных
+    # меняет результат до неузнаваемости. Для проверки сравниваем хеш тела и хвоста
+    if hashlib.sha256(body).digest() != digest: # Проверка контрольной суммы
+        raise LoadError("Контрольная сумма не совпадает. Картридж повреждён")
+    r = Reader(body)
+    sig = r.take(4) #Сигнатура
+    if sig != b'KVNT': # b'' - байтовый литерал. Преобразуем символы в байтовую строку.
+        # Используем, т.к. sig возвращается в виде объекта типа bytes
+        raise LoadError("Неверная сигнатура. Не KVNT")
+    # Читаем поля в таблице
+    version = (r.u8(), r.u8())
+    owner = r.take(r.u8()).decode('utf-8')
+    kind = r.u8()
+    heap = r.u16() # Ёмкость кучи
+    nglobals = r.u8()
+    entry = r.u16()
+    # Пул строк
+    consts = [r.take(r.u16()).decode('utf-8') for _ in range(r.u16())]
+    code_len = r.u32() # Длина кода
+    code = r.take(code_len) # Сама строка
+    if r.pos != len(body):
+        raise LoadError("Ошибка. Остались лишние байты в конце файла")
+    return Cartridge(
+        owner=owner,
+        kind=kind,
+        heap=heap,
+        nglobals=nglobals,
+        entry=entry,
+        consts=consts,
+        code=code,
+        version=version
+    )
 
 # ════════════════════════════════════════════════════════════════════════
 #  ГЛАВА 2.  Команды и дизассемблер
