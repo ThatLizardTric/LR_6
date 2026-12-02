@@ -380,7 +380,20 @@ class Heap:
         #           записать в self.log (vm.steps, self.used, 'alloc').
         # TODO 6.3  Перед созданием: если не no_limit и used + (n+1) > capacity —
         #           self.collect(vm); если места всё равно нет — VMError('OUT OF MEMORY').
-        raise NotImplementedError('Глава 4: Heap.alloc')
+        # Проверяем n
+        if not isinstance(n, int) or not (1 <= n <= 4096):
+            raise VMError('неверный размер массива')
+        # Создаём HeapObject
+        obj = HeapObject(n, fill)
+        # Добавляем в self.objects
+        self.objects.append(obj)
+        # Обновляем
+        self.used += n + 1
+        self.peak = max(self.peak, self.used)
+        self.allocated += 1
+        # Записываем в self.log
+        self.log.append((vm.steps, self.used, 'alloc'))
+        return obj
 
     def collect(self, vm):
         """Сборка мусора «пометка и очистка» (mark & sweep). Глава 6."""
@@ -529,8 +542,11 @@ class VM:
     def pop_ref(self) -> HeapObject:
         """Снять ССЫЛКУ на живой объект. Число — 'ожидалась ссылка';
         освобождённый объект — 'обращение к освобождённому объекту'."""
-        # TODO 4.3
-        raise NotImplementedError('Глава 4: VM.pop_ref')
+        # TODO 4.3 |COMPLETE|
+        v = self.pop()
+        if not isinstance(v, HeapObject):
+            raise VMError('ожидалась ссылка')
+        return v
 
     # ── ГЛАВА 3: главный цикл ───────────────────────────────────────────
     def step(self):
@@ -613,7 +629,17 @@ class VM:
         self.func_res(java_mod)
 
     def op_eq(self, args):
-        self.func_res(lambda a, b: 1 if (a == b) else 0)
+        b = self.pop()
+        a = self.pop()
+        ar = isinstance(a, HeapObject)
+        br = isinstance(b, HeapObject)
+        if ar and br:
+            res = (a is b)
+        elif ar or br:
+            res = False
+        else:
+            res = (a == b)
+        self.push(1 if res else 0)
 
     def op_lt(self, args):
         self.func_res(lambda a, b: 1 if (a < b) else 0)
@@ -638,7 +664,7 @@ class VM:
 
     def op_store(self, args):
         ind = args[0]
-        if ind >= len(self.globals):
+        if ind >= len(self.frame.locals):
             raise VMError('Неверный индекс локальной переменной')
         self.frame.locals[ind] = self.pop()
 
@@ -657,13 +683,16 @@ class VM:
         self.pc = args[0]
 
     def op_jz(self, args):
-        v = self.pop_int()
-        if v == 0:
+        v = self.pop()
+        if isinstance(v, int) and v == 0:
             self.pc = args[0]
 
     def op_jnz(self, args):
-        v = self.pop_int()
-        if v != 0:
+        v = self.pop()
+        if isinstance(v, int):
+            if v != 0:
+                self.pc = args[0]
+        else:
             self.pc = args[0]
 
     def op_print(self, args):
@@ -680,11 +709,85 @@ class VM:
         v = self.pop_int()
         if v == 0:
             raise VMError(f'ASSERT {args[0]}: тест не пройден')
+
+    def op_call(self, args):
+        adr = args[0]  # Адрес
+        n = args[1]  # Кол-во аргументов
+        # Проверка на первышение допустимого числа кадров
+        if len(self.frames) >= FRAME_LIMIT:
+            raise VMError('Превышена максимальная глубина рекурсии кадров')
+        # Снимаем n аргументов со стека (Они лежат в обратном порядке => разворачиваем его.
+        values = [self.pop() for _ in range(n)]
+        values.reverse()
+        # Создаём новый кадр
+        frame = Frame(ret=self.pc, base=len(self.stack))
+        # self.pc - уже указывает на следующую команду; base - дно нового кадра.
+        # Занимает место с текущей длины
+        for i, v in enumerate(values):
+            frame.locals[i] = v
+        # Кадр кладётся в список и переходим на адрес функции
+        self.frames.append(frame)
+        self.pc = adr
+
+    def op_ret(self, args):
+        if len(self.frames) == 1:
+            raise VMError('RET из главной программы')
+        value = self.pop() # Cнимаем возвращаемое значение, пока кадр ещё текущий. pop - проверяет дно
+        frame = self.frame # Запоминаем текущий кадр, чтобы знать, куда возвращаться.
+
+        del self.stack[frame.base:] # Удаляем всё, что функция оставила в стеке
+        self.frames.pop() # Удаляем кадр из списка (возвращаемся в вызывающую функцию).
+        self.pc = frame.ret # Восстанавливаем pc на адрес возврата.
+        self.push(value) # Кладём возвращаемое значение на стек
+    def op_new(self, args): # Снимает со стека число n - размер и кладёт обратно ссылку на новый объект
+        n = self.pop_int()
+        obj = self.heap.alloc(n, self) # Выделяем память в куче
+        self.push(obj)
+
+    def op_getf(self, args): # Чтение поля (элемента) массива
+        i = self.pop_int()
+        ref = self.pop_ref()
+        if i < 0 or i >= len(ref.items):
+            raise VMError('индекс вне границ массива')
+        self.push(ref.items[i])
+
+    def op_setf(self, args): # Запись в поле массива
+        v = self.pop()
+        i = self.pop_int()
+        ref = self.pop_ref()
+        if i < 0 or i >= len(ref.items):
+            raise VMError('индекс вне границ массива')
+        ref.items[i] = v
+    def op_len(self, args):
+        ref = self.pop_ref()
+        self.push(len(ref.items))
+    def op_meminfo(self, args):
+        k = args[0]
+        if k == 0:
+            v = self.heap.gc_count
+        elif k == 1:
+            v = self.heap.used
+        elif k == 2:
+            v = self.heap.peak
+        elif k == 3:
+            v = self.heap.capacity
+        else:
+            raise VMError('неверный параметр MEMINFO')
+        self.push(v)
+    def op_pix(self, args):
+        # В обратной последовательности
+        c = self.pop_int()
+        y = self.pop_int()
+        x = self.pop_int()
+        if not (0 <= x < 32 and 0 <= y < 32):
+            raise VMError('координаты PIX вне границ экрана')
+        self.screen[y][x] = c
+
     # TODO 3.5  Напишите остальные обработчики. Имена: op_pop, op_dup, op_swap,
     #   op_add, op_sub, op_mul, op_div, op_mod, op_neg, op_eq, op_lt, op_gt, op_not,
     #   op_load, op_store, op_gload, op_gstore, op_jmp, op_jz, op_jnz,
     #   op_print, op_printc, op_assert                                  (глава 3)
-    #   op_call, op_ret, op_new, op_getf, op_setf, op_len, op_meminfo, op_pix (глава 4)
+    #   op_call', op_ret', op_new', op_getf', op_setf', op_len', op_meminfo', op_pix (глава 4)
     #
     # Пример для разгона:
     #
