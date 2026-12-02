@@ -199,7 +199,7 @@ def decode(code: bytes, pc: int):
     # Для понимания дальше:
     # code - массив байтов. наша программа
     # pc - текущая позиция, равная 0.
-    # TODO 2.1  Не забудьте: i32 — со знаком (int.from_bytes(..., 'big', signed=True)).
+    # TODO 2.1 |COMPLETE| Не забудьте: i32 — со знаком (int.from_bytes(..., 'big', signed=True)).
     if code[pc] not in OPCODES: # Есть ли вообще такой код
         return None
     name, form = OPCODES[code[pc]] # Имя и формат операнда
@@ -225,32 +225,69 @@ def disassemble(cart: Cartridge) -> str:
     Метки L_XXXX — у адресов, на которые ведут переходы/вызовы, и у точки входа.
     Неизвестный байт печатается как  ??      0x40  и разбор идёт дальше со следующего байта.
     """
-    # TODO 2.2  Сделайте два прохода: сначала соберите адреса меток, потом печатайте.
+    # TODO 2.2 |COMPLETE|  Сделайте два прохода: сначала соберите адреса меток, потом печатайте.
     code = cart.code # получаем код
     pc = 0
     labels = set()
-    # Собираем  адреса-меток
-    labels.add(cart.entry) # Точка кода в метки
+    # Первый проход: Собираем адреса-меток
+    labels.add(cart.entry)
     while pc < len(code):
         res = decode(code, pc)
-        if res is None: # Неизвестный байт
+        if res is None:
             pc += 1
         else:
             name, args, pcnext = res
-            temp, form = OPCODES[code[pc]]
+            temp1, form = OPCODES[code[pc]]
             for i, t in enumerate(form):
                 if t == 'a':
                     labels.add(args[i])
-        pc = pcnext
+            pc = pcnext
+    # Подготовка ко второму проходу
     lines = []
     pc = 0
-    # Подготовка ко второму проходу
-    name_to_form = dict(OPCODES.values())
-    while pc < len
 
+    # Обратный словарь: имя команды - её формат (для быстрого доступа)
+    name_to_form = {name: form for name, form in OPCODES.values()}
 
-    raise NotImplementedError('Глава 2: disassemble')
+    while pc < len(code):
+        # Если текущий адрес является меткой, выводим её.
+        if pc in labels:
+            label_line = f'L_{pc:04X}:'
+            if pc == cart.entry:
+                label_line += '    ; точка входа'
+            lines.append(label_line)
 
+        result = decode(code, pc)
+
+        # Выводим байт и переходим дальше, если команда неизвестна
+        if result is None:
+            lines.append(f'  {pc:04X}  ??      0x{code[pc]:02X}')
+            pc += 1
+        else:
+            name, opers, pcnext = result
+            form = name_to_form.get(name, '')
+
+            # Формируем операнды: если тип 'a' — печатаем как метку L_XXXX
+            formatted_args = []
+            for i, arg in enumerate(opers):
+                if i < len(form) and form[i] == 'a':
+                    formatted_args.append(f'L_{arg:04X}')
+                else:
+                    formatted_args.append(str(arg))
+
+            line = f'  {pc:04X}  {name:<7}'
+
+            if formatted_args:
+                line += ' ' + ', '.join(formatted_args)
+
+            # Для PRINTS показываем соответствующую строку из пула.
+            if name == 'PRINTS' and opers:
+                line += f'    ; {cart.consts[opers[0]]!r}'
+
+            lines.append(line.rstrip())
+            pc = pcnext
+
+    return '\n'.join(lines) + '\n'
 
 # ════════════════════════════════════════════════════════════════════════
 #  ГЛАВА 3.  32-битная арифметика «как в Java»
