@@ -334,9 +334,17 @@ def java_mod(a: int, b: int) -> int:
 #
 # Пока команды нет в словаре, машина честно останавливается на ней
 # с ошибкой «неизвестная команда 0x40».
-
-HIDDEN = {}
-
+def x1(a: int, b: int) -> int: # Циклическое влево
+    b = b % 32
+    if b == 0:
+        return wrap32(a)
+    a = a & 0xFFFFFFFF # В безнаковое
+    return wrap32((a<<b) | (a >> (32 - b)))
+def x2(a: int, b: int) -> int: # | a - b |
+    return wrap32(abs(a - b))
+def x3(a: int, b: int) -> int: # max(a, b)
+    return wrap32(max(a, b))
+HIDDEN = {'X1': x1, 'X2': x2, 'X3': x3}
 
 # ════════════════════════════════════════════════════════════════════════
 #  ГЛАВЫ 4 и 6.  Куча и сборщик мусора
@@ -427,7 +435,7 @@ class Frame:
 
 class VM:
     def __init__(self, cart: Cartridge, hidden=None, heap_capacity=None,
-                 no_limit=False, echo=False, trace=False):
+                 no_limit=False, echo=True, trace=False):
         self.cart = cart
         self.code = cart.code
         self.pc = cart.entry
