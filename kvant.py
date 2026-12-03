@@ -391,6 +391,11 @@ class Heap:
         # Проверяем n
         if not isinstance(n, int) or not (1 <= n <= 4096):
             raise VMError('неверный размер массива')
+        if not self.no_limit and (self.used + (n+1)) > self.capacity:
+            self.collect(vm)
+            # Места недостаточно?
+            if self.used + n + 1 > self.capacity:
+                raise VMError('OUT OF MEMORY')
         # Создаём HeapObject
         obj = HeapObject(n, fill)
         # Добавляем в self.objects
@@ -411,7 +416,30 @@ class Heap:
         #           3) очистка: непомеченные -> alive = False, вернуть их слоты,
         #              помеченным снять пометку
         #           4) запись в log (vm.steps, used, 'gc_after')
-        raise NotImplementedError('Глава 6: Heap.collect')
+        # Состояние кучи
+        self.gc_count += 1
+        self.log.append((vm.steps, self.used, 'gc_before')) # Не забываем про self.
+        # Пометка: находим все объекты, достижимые из корней
+        allreach = list(vm.roots()) # Очередь дел
+        while allreach:
+            v = allreach.pop()
+            if isinstance(v, HeapObject) and v.alive and not v.marked:
+                v.marked = True
+                allreach.extend(v.items) # Добавляем всё, на что ссылается
+        surv = []
+        for obj in self.objects:
+            if obj.marked:
+                obj.marked = False # Снимаем пометку для следующего раза
+                surv.append(obj)
+            else:
+                if obj.alive: # Если ещё не освобождён
+                    # Объект недостижим. Освобождаем память.
+                    obj.alive = False
+                    self.used -= len(obj.items) + 1
+                    self.freed += 1
+        self.objects = surv
+        # Записываем состояние кучи после сборки
+        self.log.append((vm.steps, self.used, 'gc_after'))
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -554,6 +582,8 @@ class VM:
         v = self.pop()
         if not isinstance(v, HeapObject):
             raise VMError('ожидалась ссылка')
+        if not v.alive:
+            raise VMError('обращение к освобождённому объекту')
         return v
 
     # ── ГЛАВА 3: главный цикл ───────────────────────────────────────────
@@ -809,7 +839,11 @@ class VM:
         """Все значения, с которых сборщик начинает обход:
         стек операндов, локальные ВСЕХ кадров, глобальные."""
         # TODO 6.1  Удобно сделать генератором:  yield from self.stack  и т. д.
-        raise NotImplementedError('Глава 6: VM.roots')
+        # Стек
+        yield from self.stack # Yield возвращает объект генератор
+        for frame in self.frames:
+            yield from frame.locals # Локальные всех кадров
+        yield from self.globals # Глобальные
 
 
 def _short(v):
@@ -848,7 +882,45 @@ def save_png(screen, path, scale=10):
 def plot_heap(log, capacity, path):
     """График занятости кучи (глава 6). По горизонтали — номер команды, по вертикали — used."""
     # TODO 6.4  matplotlib: точки из log, линия ёмкости (axhline), моменты сборок.
-    print('(график кучи ещё не написан — глава 6)')
+    import matplotlib.pyplot as plt
+    if not log:
+        print("Нет данных для построения графика")
+        return
+    steps_a, used_a = [], []
+    steps_gcb, used_gcb = [], []
+    steps_gca, used_gca = [], []
+
+    # 1. Разбираем лог на три категории событий
+    for step, used, name in log:
+        if name == 'alloc':
+            steps_a.append(step)
+            used_a.append(used)
+        elif name == 'gc_before':
+            steps_gcb.append(step)
+            used_gcb.append(used)
+        elif name == 'gc_after':
+            steps_gca.append(step)
+            used_gca.append(used)
+
+    plt.figure(figsize=(12, 6))
+    # 2. Линия создания объектов (alloc) — "рост" кучи
+    plt.plot(steps_a, used_a, color='blue', linewidth=1, alpha=0.7, label='Создание объектов (alloc)')
+
+    # Точки сборок
+    plt.scatter(steps_gcb, used_gcb, color='orange', marker='^', zorder=5, label='Сборка (до)')
+    plt.scatter(steps_gca, used_gca, color='green', marker='v', zorder=5, label='Сборка (после)')
+    # Линия ёмкости
+    plt.axhline(capacity, color='red', linestyle='--', label='Ёмкость кучи')
+
+    plt.xlabel('Количество выполненных команд (steps)')
+    plt.ylabel('Занятость слотов (used)')
+    plt.title('График занятости кучи')
+
+    plt.grid(True, alpha=0.3)
+    plt.legend()
+    plt.tight_layout()
+    plt.savefig(path, dpi=150)
+    plt.close()
 
 
 BENCH_EXPECTED = 'БЕНЧМАРК: КОЛЛАЦ, N = 5000\nЛУЧШЕЕ n = 3711, ДЛИНА = 237\nСУММА ДЛИН = 387940\n'
